@@ -1,0 +1,6 @@
+{
+  "name": "TACTIQ MARINE",
+  "description": "Next-generation professional sailing navigation, weather routing, and tactical intelligence platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
