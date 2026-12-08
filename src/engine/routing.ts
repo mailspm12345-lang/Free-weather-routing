@@ -63,37 +63,68 @@ function buildPolygonBBoxes(polygons: ChartPolygon[]): PolygonWithBBox[] {
   return out;
 }
 
+function orientation(a: LatLon, b: LatLon, c: LatLon): number {
+  return (b.lon - a.lon) * (c.lat - a.lat) - (b.lat - a.lat) * (c.lon - a.lon);
+}
+
+function onSegment(a: LatLon, b: LatLon, p: LatLon): boolean {
+  const epsilon = 1e-10;
+  return (
+    p.lon >= Math.min(a.lon, b.lon) - epsilon &&
+    p.lon <= Math.max(a.lon, b.lon) + epsilon &&
+    p.lat >= Math.min(a.lat, b.lat) - epsilon &&
+    p.lat <= Math.max(a.lat, b.lat) + epsilon
+  );
+}
+
+function segmentsIntersect(a: LatLon, b: LatLon, c: LatLon, d: LatLon): boolean {
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+  const eps = 1e-10;
+
+  if (
+    ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+    ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+  ) return true;
+
+  return (
+    (Math.abs(o1) <= eps && onSegment(a, b, c)) ||
+    (Math.abs(o2) <= eps && onSegment(a, b, d)) ||
+    (Math.abs(o3) <= eps && onSegment(c, d, a)) ||
+    (Math.abs(o4) <= eps && onSegment(c, d, b))
+  );
+}
+
 function segmentHitsPolygons(
   a: LatLon,
   b: LatLon,
   polygons: PolygonWithBBox[],
-  samples = 4
+  _samples = 4
 ): boolean {
   if (polygons.length === 0) return false;
-  const segMinLat = a.lat < b.lat ? a.lat : b.lat;
-  const segMaxLat = a.lat > b.lat ? a.lat : b.lat;
-  const segMinLon = a.lon < b.lon ? a.lon : b.lon;
-  const segMaxLon = a.lon > b.lon ? a.lon : b.lon;
 
-  for (let pIdx = 0; pIdx < polygons.length; pIdx++) {
-    const p = polygons[pIdx];
+  for (const entry of polygons) {
+    const { poly } = entry;
     if (
-      segMaxLat < p.minLat ||
-      segMinLat > p.maxLat ||
-      segMaxLon < p.minLon ||
-      segMinLon > p.maxLon
-    ) {
-      continue;
+      Math.max(a.lat, b.lat) < entry.minLat ||
+      Math.min(a.lat, b.lat) > entry.maxLat ||
+      Math.max(a.lon, b.lon) < entry.minLon ||
+      Math.min(a.lon, b.lon) > entry.maxLon
+    ) continue;
+
+    // Reject a segment if either endpoint is inside the exclusion polygon.
+    if (isPointInPolygon(a, poly.vertices) || isPointInPolygon(b, poly.vertices)) {
+      return true;
     }
-    for (let i = 1; i <= samples; i++) {
-      const t = i / samples;
-      const probe: LatLon = {
-        lat: a.lat + (b.lat - a.lat) * t,
-        lon: a.lon + (b.lon - a.lon) * t,
-      };
-      if (isPointInPolygon(probe, p.poly.vertices)) {
-        return true;
-      }
+
+    // Exact edge intersection avoids the old fixed-sample gap through narrow hazards.
+    const vertices = poly.vertices;
+    for (let i = 0; i < vertices.length; i++) {
+      const c = vertices[i];
+      const d = vertices[(i + 1) % vertices.length];
+      if (segmentsIntersect(a, b, c, d)) return true;
     }
   }
   return false;
@@ -268,33 +299,18 @@ export function runSingleModelIsochrone(params: {
     frontierIndices = nextFrontier;
   }
 
-  let terminalIdx: number | null = arrivedNodeIndex;
-  if (terminalIdx === null && frontierIndices.length > 0) {
-    terminalIdx = frontierIndices.reduce((best, cur) =>
-      allNodes[cur].distRemaining < allNodes[best].distRemaining ? cur : best
-    );
-  }
+  // Never draw a straight-line "completion" when the search did not reach
+  // the destination. That can falsely route through land or restricted water.
+  if (arrivedNodeIndex === null) return null;
 
+  const terminalIdx = arrivedNodeIndex;
   const chain: IsochroneFrontierNode[] = [];
-  let cursor = terminalIdx ?? 0;
+  let cursor = terminalIdx;
   while (cursor !== -1) {
     chain.push(allNodes[cursor]);
     cursor = allNodes[cursor].parentIndex;
   }
   chain.reverse();
-
-  const last = chain[chain.length - 1];
-  if (last && distanceNm(last.pos, destination) > 0.02) {
-    const rem = distanceNm(last.pos, destination);
-    const spd = Math.max(4, last.sog || 6);
-    chain.push({
-      ...last,
-      pos: destination,
-      hourOffset: last.hourOffset + rem / spd,
-      distRemaining: 0,
-      isManeuver: false,
-    });
-  }
 
   let totalDistanceNm = 0;
   let tackCount = 0;
