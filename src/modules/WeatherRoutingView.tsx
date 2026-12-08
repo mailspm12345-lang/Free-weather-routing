@@ -29,10 +29,15 @@ export const WeatherRoutingView: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const start = boat.position || waypoints[0] || null;
-  const destination = useMemo(
-    () => waypoints.find((w) => w.id === activeMarkId) || waypoints[waypoints.length - 1] || null,
-    [waypoints, activeMarkId]
-  );
+  const destination = useMemo(() => {
+    const isDistinctFromStart = (point: (typeof waypoints)[number]) =>
+      !start ||
+      Math.abs(start.lat - point.lat) > 1e-7 ||
+      Math.abs(start.lon - point.lon) > 1e-7;
+    const selected = waypoints.find((w) => w.id === activeMarkId);
+    if (selected && isDistinctFromStart(selected)) return selected;
+    return [...waypoints].reverse().find(isDistinctFromStart) || null;
+  }, [waypoints, activeMarkId, start?.lat, start?.lon]);
   const hasDistinctDestination = Boolean(
     start && destination &&
     (Math.abs(start.lat - destination.lat) > 1e-7 || Math.abs(start.lon - destination.lon) > 1e-7)
