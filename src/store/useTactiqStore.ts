@@ -1103,9 +1103,14 @@ export const useTactiqStore = create<TactiqState>((set, get) => ({
   recalculateRoutes: () => {
     const s = get();
     const start = s.boat.position || s.waypoints[0];
+    const selectedDest = s.waypoints.find((w) => w.id === s.activeMarkId);
+    const isDistinctFromStart = (point: Waypoint) =>
+      !start ||
+      Math.abs(start.lat - point.lat) > 1e-7 ||
+      Math.abs(start.lon - point.lon) > 1e-7;
     const dest =
-      s.waypoints.find((w) => w.id === s.activeMarkId) ||
-      s.waypoints[s.waypoints.length - 1];
+      (selectedDest && isDistinctFromStart(selectedDest) ? selectedDest : null) ||
+      [...s.waypoints].reverse().find(isDistinctFromStart);
     if (!start || !dest || !s.polar || s.weatherRecords.length === 0) {
       set({ routes: [], selectedRouteId: '' });
       return;
